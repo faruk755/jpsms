@@ -7,91 +7,40 @@ on:
       - 'JPSMS_Android_Source.zip'
       - '.github/workflows/android.yml'
 
-permissions:
-  contents: read
-
 jobs:
   build:
     name: Build JPSMS APK
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # Do not enable Gradle cache here: the Gradle project is inside the ZIP,
-      # so setup-java cannot discover its Gradle files before extraction.
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-          cache: 'false'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android SDK packages
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "platform-tools"
-
-      - name: Check source ZIP
-        run: test -s JPSMS_Android_Source.zip
-
-      - name: Extract source ZIP
+          yes | sdkmanager --licenses || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - name: Extract ZIP
         run: |
+          test -f JPSMS_Android_Source.zip
           mkdir -p extracted
-          unzip -q JPSMS_Android_Source.zip -d extracted
-
-      - name: Locate Android project
+          unzip -o JPSMS_Android_Source.zip -d extracted
+      - name: Locate Project
         id: locate
-        shell: bash
         run: |
-          PROJECT_FILE="$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
-          if [ -z "$PROJECT_FILE" ]; then
-            echo 'ERROR: settings.gradle was not found in the ZIP.'
-            find extracted -maxdepth 6 -type f -print
-            exit 1
-          fi
-
-          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
-          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo 'ERROR: app module build.gradle was not found.'
-            exit 1
-          fi
-
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Android project found: $PROJECT_DIR"
-
-      - name: Build debug APK
-        working-directory: ${{ steps.locate.outputs.project_dir }}
-        run: gradle --no-daemon --stacktrace assembleDebug
-
-      - name: Verify APK
-        id: apk
-        shell: bash
+          FILE=$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
+          test -n "$FILE" || exit 1
+          echo "project_dir=$(dirname "$FILE")" >> "$GITHUB_OUTPUT"
+      - name: Build APK
         run: |
-          APK="$(find "${{ steps.locate.outputs.project_dir }}" -type f -path '*/build/outputs/apk/debug/*.apk' -print -quit)"
-          if [ -z "$APK" ]; then
-            echo 'ERROR: Debug APK was not generated.'
-            exit 1
-          fi
-          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
-          echo "APK generated: $APK"
-
-      - name: Upload JPSMS APK
+          cd "${{ steps.locate.outputs.project_dir }}"
+          if [ -f gradlew ]; then chmod +x gradlew; ./gradlew --no-daemon assembleDebug; else gradle --no-daemon assembleDebug; fi
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: JPSMS-APK
-          path: ${{ steps.apk.outputs.apk_path }}
+          path: extracted/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 7
